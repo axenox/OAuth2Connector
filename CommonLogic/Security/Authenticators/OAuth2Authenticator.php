@@ -17,6 +17,7 @@ use exface\Core\Formulas\GetConfig;
 use exface\Core\CommonLogic\UxonObject;
 use exface\Core\Factories\DataConnectionFactory;
 use exface\Core\Interfaces\DataSources\DataConnectionInterface;
+use exface\Core\Interfaces\Log\LoggerInterface;
 
 /**
  * Authenticates users via OAuth 2.0 optionally creating new workbench users automatically.
@@ -108,8 +109,8 @@ class OAuth2Authenticator extends AbstractAuthenticator
             throw new AuthenticationFailedError($this, "Authentication failed, no workbench user '{$authenticatedToken->getUsername()}' exists: either create one manually or enable `create_new_users` in authenticator configuration!", '7AL3J9X');
         }
         
-        // Log authentication attempt
-        $this->logSuccessfulAuthentication($user, $authenticatedToken->getUsername());
+        // Log authentication attempt and save the stable id of the user in the OAuth provider
+        $this->logSuccessfulAuthentication($user, $authenticatedToken->getUsername(), null, $this->getAuthenticatorUserId($authenticatedToken->getAccessToken()));
         
         // If the username of the workbench user is different from that in the authentication provider
         // (e.g. because of `username_replace_characters`), recreate the workbench auth token using
@@ -135,6 +136,32 @@ class OAuth2Authenticator extends AbstractAuthenticator
         $this->syncUserRoles($user, $authenticatedToken);
         
         return $authenticatedToken;
+    }
+    
+    /**
+     * Returns the stable id of the user in the OAuth provider or NULL if it is not known.
+     * 
+     * This is the id of the resource owner: e.g. `sub` in OpenID Connect or `oid` in Microsoft Entra ID.
+     * Unlike the username, this id stays the same if the user gets renamed.
+     * 
+     * TODO SR: Discuss this with Andrej
+     * If the id cannot be read, the login still works - the error is only logged.
+     * 
+     * @param AccessTokenInterface $oauthToken
+     * @return string|NULL
+     */
+    protected function getAuthenticatorUserId(AccessTokenInterface $oauthToken) : ?string
+    {
+        try {
+            $id = $this->getOAuthProvider()->getResourceOwner($oauthToken)->getId();
+        } catch (\Throwable $e) {
+            $this->getWorkbench()->getLogger()->logException($e, LoggerInterface::WARNING);
+            return null;
+        }
+        if ($id === null || $id === '') {
+            return null;
+        }
+        return (string) $id;
     }
     
     /**
