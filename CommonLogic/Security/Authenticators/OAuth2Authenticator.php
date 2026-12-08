@@ -99,10 +99,14 @@ class OAuth2Authenticator extends AbstractAuthenticator
         // Perform authentication via OAuth2 provider
         $authenticatedToken = $this->exchangeOAuthToken($token);
         
+        // Read the stable id of the user in the OAuth provider (e.g. `oid` in Microsoft Entra ID).
+        // It is used to find the workbench user first and is saved in the user-authenticator mapping.
+        $authenticatorUserId = $this->getAuthenticatorUserId($authenticatedToken->getAccessToken());
+        
         // Ensure, the workbench user exists
         $user = null;
-        if ($this->userExists($authenticatedToken) === true) {
-            $user = $this->getUserFromToken($authenticatedToken);
+        if ($this->userExists($authenticatedToken, $authenticatorUserId) === true) {
+            $user = $this->getUserFromToken($authenticatedToken, $authenticatorUserId);
         } elseif ($this->getCreateNewUsers(true) === true) {
             $user = $this->createUserWithRoles($this->getWorkbench(), $authenticatedToken, $this->getNewUserData($authenticatedToken->getAccessToken()));
         } else {
@@ -110,7 +114,7 @@ class OAuth2Authenticator extends AbstractAuthenticator
         }
         
         // Log authentication attempt and save the stable id of the user in the OAuth provider
-        $this->logSuccessfulAuthentication($user, $authenticatedToken->getUsername(), null, $this->getAuthenticatorUserId($authenticatedToken->getAccessToken()));
+        $this->logSuccessfulAuthentication($user, $authenticatedToken->getUsername(), null, $authenticatorUserId);
         
         // If the username of the workbench user is different from that in the authentication provider
         // (e.g. because of `username_replace_characters`), recreate the workbench auth token using
