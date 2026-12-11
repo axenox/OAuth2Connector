@@ -103,6 +103,9 @@ class OAuth2Authenticator extends AbstractAuthenticator
         // It is used to find the workbench user first and is saved in the user-authenticator mapping.
         $authenticatorUserId = $this->getAuthenticatorUserId($authenticatedToken->getAccessToken());
         
+        // Stop here if this authenticator is disabled for the user in his user-authenticator mapping
+        $this->checkAuthenticatorDisabledForUsername($authenticatedToken->getUsername(), $authenticatorUserId);
+        
         // Ensure, the workbench user exists
         $user = null;
         if ($this->userExists($authenticatedToken, $authenticatorUserId) === true) {
