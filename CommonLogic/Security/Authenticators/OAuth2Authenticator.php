@@ -18,6 +18,7 @@ use exface\Core\CommonLogic\UxonObject;
 use exface\Core\Factories\DataConnectionFactory;
 use exface\Core\Interfaces\DataSources\DataConnectionInterface;
 use exface\Core\Interfaces\Log\LoggerInterface;
+use exface\Core\Exceptions\Security\AuthenticatorUserIdNotReadableWarning;
 
 /**
  * Authenticates users via OAuth 2.0 optionally creating new workbench users automatically.
@@ -150,8 +151,7 @@ class OAuth2Authenticator extends AbstractAuthenticator
      * 
      * This is the id of the resource owner: e.g. `sub` in OpenID Connect or `oid` in Microsoft Entra ID.
      * Unlike the username, this id stays the same if the user gets renamed.
-     * 
-     * TODO SR: Discuss this with Andrej
+     *
      * If the id cannot be read, the login still works - the error is only logged.
      * 
      * @param AccessTokenInterface $oauthToken
@@ -162,7 +162,8 @@ class OAuth2Authenticator extends AbstractAuthenticator
         try {
             $id = $this->getOAuthProvider()->getResourceOwner($oauthToken)->getId();
         } catch (\Throwable $e) {
-            $this->getWorkbench()->getLogger()->logException($e, LoggerInterface::WARNING);
+            $warning = new AuthenticatorUserIdNotReadableWarning($this, 'Cannot read the external user id of the OAuth resource owner in authenticator "' . $this->getName() . '": ' . $e->getMessage(), null, $e);
+            $this->getWorkbench()->getLogger()->logException($warning, LoggerInterface::WARNING);
             return null;
         }
         if ($id === null || $id === '') {
