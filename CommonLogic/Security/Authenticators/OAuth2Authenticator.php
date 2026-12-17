@@ -17,6 +17,8 @@ use exface\Core\Formulas\GetConfig;
 use exface\Core\CommonLogic\UxonObject;
 use exface\Core\Factories\DataConnectionFactory;
 use exface\Core\Interfaces\DataSources\DataConnectionInterface;
+use exface\Core\Interfaces\Log\LoggerInterface;
+use exface\Core\Exceptions\Security\AuthenticatorUserIdNotReadableWarning;
 
 /**
  * Authenticates users via OAuth 2.0 optionally creating new workbench users automatically.
@@ -98,18 +100,25 @@ class OAuth2Authenticator extends AbstractAuthenticator
         // Perform authentication via OAuth2 provider
         $authenticatedToken = $this->exchangeOAuthToken($token);
         
+        // Read the stable id of the user in the OAuth provider (e.g. `oid` in Microsoft Entra ID).
+        // It is used to find the workbench user first and is saved in the user-authenticator mapping.
+        $authenticatorUserId = $this->getAuthenticatorUserId($authenticatedToken->getAccessToken());
+        
+        // Stop here if this authenticator is disabled for the user in his user-authenticator mapping
+        $this->checkAuthenticatorDisabledForUsername($authenticatedToken->getUsername(), $authenticatorUserId);
+        
         // Ensure, the workbench user exists
         $user = null;
-        if ($this->userExists($authenticatedToken) === true) {
-            $user = $this->getUserFromToken($authenticatedToken);
+        if ($this->userExists($authenticatedToken, $authenticatorUserId) === true) {
+            $user = $this->getUserFromToken($authenticatedToken, $authenticatorUserId);
         } elseif ($this->getCreateNewUsers(true) === true) {
             $user = $this->createUserWithRoles($this->getWorkbench(), $authenticatedToken, $this->getNewUserData($authenticatedToken->getAccessToken()));
         } else {
             throw new AuthenticationFailedError($this, "Authentication failed, no workbench user '{$authenticatedToken->getUsername()}' exists: either create one manually or enable `create_new_users` in authenticator configuration!", '7AL3J9X');
         }
         
-        // Log authentication attempt
-        $this->logSuccessfulAuthentication($user, $authenticatedToken->getUsername());
+        // Log authentication attempt and save the stable id of the user in the OAuth provider
+        $this->logSuccessfulAuthentication($user, $authenticatedToken->getUsername(), null, $authenticatorUserId);
         
         // If the username of the workbench user is different from that in the authentication provider
         // (e.g. because of `username_replace_characters`), recreate the workbench auth token using
@@ -135,6 +144,32 @@ class OAuth2Authenticator extends AbstractAuthenticator
         $this->syncUserRoles($user, $authenticatedToken);
         
         return $authenticatedToken;
+    }
+    
+    /**
+     * Returns the stable id of the user in the OAuth provider or NULL if it is not known.
+     * 
+     * This is the id of the resource owner: e.g. `sub` in OpenID Connect or `oid` in Microsoft Entra ID.
+     * Unlike the username, this id stays the same if the user gets renamed.
+     *
+     * If the id cannot be read, the login still works - the error is only logged.
+     * 
+     * @param AccessTokenInterface $oauthToken
+     * @return string|NULL
+     */
+    protected function getAuthenticatorUserId(AccessTokenInterface $oauthToken) : ?string
+    {
+        try {
+            $id = $this->getOAuthProvider()->getResourceOwner($oauthToken)->getId();
+        } catch (\Throwable $e) {
+            $warning = new AuthenticatorUserIdNotReadableWarning($this, 'Cannot read the external user id of the OAuth resource owner in authenticator "' . $this->getName() . '": ' . $e->getMessage(), null, $e);
+            $this->getWorkbench()->getLogger()->logException($warning, LoggerInterface::WARNING);
+            return null;
+        }
+        if ($id === null || $id === '') {
+            return null;
+        }
+        return (string) $id;
     }
     
     /**
